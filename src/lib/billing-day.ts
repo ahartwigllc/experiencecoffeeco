@@ -55,3 +55,29 @@ export function formatBillingDay(d: Date, tz = BILLING_TZ): string {
 
 export const WEDNESDAY_NOTE =
   "Cold brew subscriptions are billed and placed on Wednesdays. We brew Thursday into Friday and deliver on Saturday.";
+
+/** YYYY-MM-DD for a moment, in the store's timezone (what an <input type="date"> uses). */
+export function ymdIn(d: Date, tz = BILLING_TZ): string {
+  const p = partsIn(d, tz);
+  return `${p.y}-${String(p.m).padStart(2, "0")}-${String(p.d).padStart(2, "0")}`;
+}
+
+/** Furthest out an order can be moved (Stripe allows a trial of up to 730 days). */
+export const MAX_RESCHEDULE_DAYS = 365;
+
+/**
+ * Turns a picked date into the new charge time (9am store time) for a subscription.
+ * Cold brew must land on a Wednesday. Returns an error message when the date isn't allowed.
+ */
+export function rescheduleTime(ymd: string, coldBrew: boolean, now: Date = new Date(), tz = BILLING_TZ): { at: Date } | { error: string } {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(ymd.trim());
+  if (!m) return { error: "Pick a date." };
+  const [y, mo, d] = [+m[1]!, +m[2]!, +m[3]!];
+  const check = new Date(Date.UTC(y, mo - 1, d));
+  if (check.getUTCMonth() !== mo - 1 || check.getUTCDate() !== d) return { error: "That isn't a real date." };
+  if (coldBrew && check.getUTCDay() !== BILLING_WEEKDAY) return { error: "Cold brew orders go through on Wednesdays. Pick a Wednesday." };
+  const at = zonedTime(y, mo, d, BILLING_HOUR, tz);
+  if (at.getTime() <= now.getTime() + 3600_000) return { error: "Pick a date after today." };
+  if (at.getTime() - now.getTime() > MAX_RESCHEDULE_DAYS * 86400_000) return { error: "Pick a date within the next year." };
+  return { at };
+}

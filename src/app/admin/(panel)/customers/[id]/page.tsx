@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { desc, eq } from "drizzle-orm";
+import { desc, eq, inArray } from "drizzle-orm";
 import { Flash } from "@/components/admin/Flash";
 import { db, schema } from "@/db/client";
 import { requireOwner } from "@/lib/auth";
@@ -9,6 +9,8 @@ import { formatDate } from "@/lib/dates";
 import { formatCents } from "@/lib/money";
 import { stripeDashboardUrl } from "@/lib/stripe";
 import { saveCustomer } from "../../../actions/customers";
+import { rescheduleSubscription } from "../../../actions/subscriptions";
+import { formatBillingDay, nextBillingDay, ymdIn } from "@/lib/billing-day";
 
 export default async function CustomerPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ ok?: string; error?: string }> }) {
   await requireOwner();
@@ -18,9 +20,22 @@ export default async function CustomerPage({ params, searchParams }: { params: P
   if (!c) notFound();
   const [orders, subs, subscriber] = await Promise.all([
     db().query.orders.findMany({ where: eq(schema.orders.customerId, c.id), with: { items: true }, orderBy: [desc(schema.orders.createdAt)] }),
-    db().query.subscriptions.findMany({ where: eq(schema.subscriptions.customerId, c.id), with: { items: true } }),
+    db().query.subscriptions.findMany({
+      where: eq(schema.subscriptions.customerId, c.id),
+      with: { items: true },
+      orderBy: [desc(schema.subscriptions.createdAt)],
+    }),
     c.email ? db().query.subscribers.findFirst({ where: eq(schema.subscribers.email, c.email) }) : Promise.resolve(undefined),
   ]);
+  const variantIds = subs.flatMap((s) => s.items.map((i) => i.variantId)).filter((x): x is number => !!x);
+  const subVariants = variantIds.length
+    ? await db().query.variants.findMany({ where: inArray(schema.variants.id, variantIds), with: { product: true } })
+    : [];
+  const coldBrewVariant = new Set(subVariants.filter((v) => v.product?.kind === "cold_brew").map((v) => v.id));
+  const now = new Date();
+  const tomorrow = ymdIn(new Date(now.getTime() + 86400_000));
+  const nextWed = ymdIn(nextBillingDay(new Date(now.getTime() + 3600_000)));
+  const yearOut = ymdIn(new Date(now.getTime() + 364 * 86400_000));
   const counted = orders.filter((o) => ["paid", "partially_refunded", "refunded"].includes(o.status));
   const spent = counted.reduce((a, o) => a + o.totalCents - o.refundedCents, 0);
 
@@ -65,11 +80,50 @@ export default async function CustomerPage({ params, searchParams }: { params: P
               <p className="muted">None.</p>
             ) : (
               <ul>
-                {subs.map((s) => (
-                  <li key={s.id}>
-                    {s.interval}, <span className="badge">{s.status}</span> {s.items.map((i) => `${i.quantity}× ${i.title}`).join(", ")}
-                  </li>
-                ))}
+                {subs.map((s) => {
+                  const movable = ["active", "trialing"].includes(s.status) && !s.paused;
+                  const coldBrew = s.items.some((i) => i.variantId && coldBrewVariant.has(i.variantId));
+                  return (
+                    <li key={s.id} style={{ marginBottom: "0.75rem" }}>
+                      {s.interval}, <span className="badge">{s.paused ? "paused" : s.cancelAtPeriodEnd ? "ending" : s.status === "trialing" ? "active" : s.status}</span>{" "}
+                      {s.items.map((i) => `${i.quantity}× ${i.title}`).join(", ")}
+                      {movable && s.currentPeriodEnd && (
+                        <div className="small">
+                          Next order: <strong>{formatBillingDay(s.currentPeriodEnd)}</strong>
+                          {s.cancelAtPeriodEnd && " (set to cancel, so no order will go through)"}
+                        </div>
+                      )}
+                      {movable && !s.cancelAtPeriodEnd && (
+                        <details style={{ marginTop: "0.35rem" }}>
+                          <summary className="small">Move / schedule next order</summary>
+                          <form action={rescheduleSubscription} className="toolbar" style={{ marginTop: "0.5rem", flexWrap: "wrap", alignItems: "center" }}>
+                            <input type="hidden" name="id" value={s.id} />
+                            <input type="hidden" name="returnTo" value={`/admin/customers/${c.id}`} />
+                            <input
+                              type="date"
+                              name="date"
+                              required
+                              min={coldBrew ? nextWed : tomorrow}
+                              max={yearOut}
+                              step={coldBrew ? 7 : undefined}
+                              defaultValue={s.currentPeriodEnd ? ymdIn(s.currentPeriodEnd) : undefined}
+                              aria-label="New date for next order"
+                            />
+                            <label className="check small">
+                              <input type="checkbox" name="notify" defaultChecked={!!c.email} disabled={!c.email} /> Email customer
+                            </label>
+                            <button className="btn btn-small" type="submit">Move order</button>
+                          </form>
+                          <p className="small muted">
+                            {coldBrew ? "Cold brew: Wednesdays only. " : ""}Charged at 9am that day, then the schedule repeats from the new date.
+                            Nothing is charged or refunded now.
+                          </p>
+                        </details>
+                      )}
+                      {s.paused && <div className="small muted">Paused. Resume it on the Subscriptions page to schedule the next order.</div>}
+                    </li>
+                  );
+                })}
               </ul>
             )}
             {c.stripeCustomerId && (

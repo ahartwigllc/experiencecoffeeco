@@ -1,13 +1,13 @@
 "use server";
 
-import { eq } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { db, schema } from "@/db/client";
 import { requireOwner } from "@/lib/auth";
 import { button, emailLayout, sendEmail } from "@/lib/email";
 import { flash } from "@/lib/flash";
 import { escapeHtml } from "@/lib/markdown";
-import { formatBillingDay, nextBillingDay } from "@/lib/billing-day";
+import { formatBillingDay, nextBillingDay, rescheduleTime } from "@/lib/billing-day";
 import { legacyInterval, listLegacySubscribers, restartUrl, type LegacySubscriber } from "@/lib/legacy-subscribers";
 import { formatCents } from "@/lib/money";
 import { INTERVALS, resolveSubscriptionDiscount, subscriberPrice } from "@/lib/pricing";
@@ -41,6 +41,64 @@ export async function changeSubscription(formData: FormData) {
     cancel_now: "Cancelled.",
   };
   flash(PAGE, "ok", labels[action] ?? "Updated.");
+}
+
+/**
+ * Moves a subscription's next order to a new date. Stripe has no "next charge date" field, so we
+ * set a free period (trial_end) that ends on the chosen day with no proration: nothing is charged
+ * or credited now, the next order goes through on that date, and the schedule repeats from there.
+ */
+export async function rescheduleSubscription(formData: FormData) {
+  await requireOwner();
+  const id = Number(formData.get("id"));
+  const back = String(formData.get("returnTo") || PAGE);
+  const page = back.startsWith("/admin/") ? back : PAGE;
+  const notify = formData.get("notify") === "on";
+  const sub = await db().query.subscriptions.findFirst({ where: eq(schema.subscriptions.id, id), with: { items: true, customer: true } });
+  if (!sub) flash(page, "error", "Subscription not found.");
+  if (!["active", "trialing"].includes(sub.status)) flash(page, "error", `Can't move a ${sub.status} subscription.`);
+  if (sub.paused) flash(page, "error", "This subscription is paused. Resume it first, then pick the date.");
+
+  const variantIds = sub.items.map((i) => i.variantId).filter((x): x is number => !!x);
+  const variants = variantIds.length ? await db().query.variants.findMany({ where: inArray(schema.variants.id, variantIds), with: { product: true } }) : [];
+  const coldBrew = variants.some((v) => v.product?.kind === "cold_brew");
+
+  const picked = rescheduleTime(String(formData.get("date") ?? ""), coldBrew);
+  if ("error" in picked) flash(page, "error", picked.error);
+
+  let failed: string | null = null;
+  try {
+    await stripe().subscriptions.update(sub.stripeSubscriptionId, {
+      trial_end: Math.floor(picked.at.getTime() / 1000),
+      proration_behavior: "none",
+    });
+    await upsertSubscription(sub.stripeSubscriptionId);
+  } catch (err) {
+    failed = err instanceof Error ? err.message : "unknown";
+  }
+  if (failed) flash(page, "error", `Stripe error: ${failed}`);
+
+  const when = formatBillingDay(picked.at);
+  let note = "";
+  if (notify && sub.customer?.email) {
+    const settings = await getSettings();
+    const first = sub.customer.firstName;
+    const r = await sendEmail({
+      to: sub.customer.email,
+      replyTo: settings.supportEmail,
+      subject: `Your next Experience Coffee order is now ${when}`,
+      html: emailLayout({
+        title: `${first ? `${escapeHtml(first)}, your` : "Your"} next order has moved`,
+        preview: `New date: ${when}`,
+        bodyHtml: `<p>Your subscription (${escapeHtml(sub.items.map((i) => `${i.quantity} × ${i.title}`).join(", "))}) will now go through on <strong>${escapeHtml(when)}</strong>. Your card is charged that morning, and your usual schedule continues from there.</p>
+<p>Nothing is charged before then. Questions or want a different date? Just reply.</p>`,
+      }),
+    });
+    note = r.ok ? " Customer emailed." : ` Email not sent: ${r.error}.`;
+  }
+  revalidatePath(page);
+  revalidatePath(PAGE);
+  flash(page, "ok", `Next order moved to ${when}.${note}`);
 }
 
 export async function syncAllSubscriptions() {

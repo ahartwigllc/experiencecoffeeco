@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { formatBillingDay, nextBillingDay } from "../src/lib/billing-day";
+import { formatBillingDay, nextBillingDay, rescheduleTime, ymdIn } from "../src/lib/billing-day";
 
 const iso = (d: Date) => d.toISOString();
 
@@ -25,4 +25,30 @@ test("summer time (EDT, UTC-4)", () => {
 
 test("label", () => {
   assert.equal(formatBillingDay(new Date("2026-11-18T14:00:00Z")), "Wednesday, Nov 18");
+});
+
+test("reschedule: coffee on any day at 9am New York", () => {
+  const r = rescheduleTime("2026-12-15", false, new Date("2026-12-07T12:00:00Z"));
+  assert.ok("at" in r);
+  assert.equal(iso(r.at), "2026-12-15T14:00:00.000Z");
+});
+
+test("reschedule: cold brew only on Wednesdays", () => {
+  const now = new Date("2026-12-07T12:00:00Z");
+  assert.ok("error" in rescheduleTime("2026-12-15", true, now));
+  const r = rescheduleTime("2026-12-16", true, now);
+  assert.ok("at" in r && iso(r.at) === "2026-12-16T14:00:00.000Z");
+});
+
+test("reschedule: rejects past, today after 8am, bad and far dates", () => {
+  const now = new Date("2026-12-07T12:00:00Z");
+  assert.ok("error" in rescheduleTime("2026-12-06", false, now));
+  assert.ok("error" in rescheduleTime("2026-12-07", false, new Date("2026-12-07T13:30:00Z")));
+  assert.ok("error" in rescheduleTime("2026-02-30", false, now));
+  assert.ok("error" in rescheduleTime("", false, now));
+  assert.ok("error" in rescheduleTime("2028-01-05", false, now));
+});
+
+test("ymdIn uses store time", () => {
+  assert.equal(ymdIn(new Date("2026-12-08T03:00:00Z")), "2026-12-07");
 });

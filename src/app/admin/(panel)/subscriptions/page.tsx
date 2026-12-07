@@ -69,11 +69,16 @@ export default async function SubscriptionsPage({ searchParams }: { searchParams
                   <td className="small">{s.items.map((i) => `${i.quantity}× ${i.title} (${formatCents(i.unitPriceCents)})`).join(", ")}</td>
                   <td>{isInterval(s.interval) ? INTERVALS[s.interval].label : s.interval}</td>
                   <td>
-                    <span className={`badge ${s.status === "active" && !s.paused ? "green" : s.status === "past_due" ? "red" : "amber"}`}>
-                      {s.paused ? "paused" : s.cancelAtPeriodEnd ? "ending" : s.status}
+                    <span className={`badge ${["active", "trialing"].includes(s.status) && !s.paused ? "green" : s.status === "past_due" ? "red" : "amber"}`}>
+                      {s.paused ? "paused" : s.cancelAtPeriodEnd ? "ending" : s.status === "trialing" ? "active" : s.status}
                     </span>
                   </td>
-                  <td>{live && !s.paused ? formatDate(s.currentPeriodEnd) : "—"}</td>
+                  <td>
+                    {live && !s.paused ? formatDate(s.currentPeriodEnd) : "—"}
+                    {live && !s.paused && s.customer && (
+                      <div className="small"><Link href={`/admin/customers/${s.customer.id}`}>Move</Link></div>
+                    )}
+                  </td>
                   <td className="num">{live && !s.paused ? formatCents(monthly) : "—"}</td>
                   <td>
                     {live && (
