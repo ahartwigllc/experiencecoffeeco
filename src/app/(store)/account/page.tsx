@@ -1,13 +1,16 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { desc, eq } from "drizzle-orm";
+import { desc, eq, inArray } from "drizzle-orm";
 import { AjaxForm } from "@/components/AjaxForm";
 import { db, schema } from "@/db/client";
 import { getCustomerEmail } from "@/lib/customer-auth";
 import { formatDate } from "@/lib/dates";
 import { formatCents } from "@/lib/money";
 import { INTERVALS, isInterval } from "@/lib/pricing";
+import { formatBillingDay, nextBillingDay, ymdIn } from "@/lib/billing-day";
+import { getSettings } from "@/lib/settings";
 import { signOutCustomer } from "./actions";
+import { customerChangeFrequency, customerMoveNextOrder } from "./subscription-actions";
 
 export const metadata: Metadata = { title: "Your account", robots: { index: false } };
 
@@ -17,8 +20,8 @@ const STATUS: Record<string, string> = {
   fulfilled: "Delivered",
 };
 
-export default async function AccountPage({ searchParams }: { searchParams: Promise<{ error?: string; portal?: string }> }) {
-  const { error, portal } = await searchParams;
+export default async function AccountPage({ searchParams }: { searchParams: Promise<{ error?: string; portal?: string; ok?: string }> }) {
+  const { error, portal, ok } = await searchParams;
   const email = await getCustomerEmail();
 
   if (!email) {
@@ -55,6 +58,16 @@ export default async function AccountPage({ searchParams }: { searchParams: Prom
     ? await db().query.subscriptions.findMany({ where: eq(schema.subscriptions.customerId, customer.id), with: { items: true } })
     : [];
   const activeSubs = subs.filter((s) => s.status !== "canceled" && s.status !== "incomplete_expired");
+  const settings = await getSettings();
+  const variantIds = activeSubs.flatMap((s) => s.items.map((i) => i.variantId)).filter((x): x is number => !!x);
+  const subVariants = variantIds.length
+    ? await db().query.variants.findMany({ where: inArray(schema.variants.id, variantIds), with: { product: true } })
+    : [];
+  const coldBrewVariant = new Set(subVariants.filter((v) => v.product?.kind === "cold_brew").map((v) => v.id));
+  const now = new Date();
+  const tomorrow = ymdIn(new Date(now.getTime() + 86400_000));
+  const nextWed = ymdIn(nextBillingDay(new Date(now.getTime() + 3600_000)));
+  const yearOut = ymdIn(new Date(now.getTime() + 364 * 86400_000));
 
   return (
     <div className="wrap">
@@ -62,12 +75,14 @@ export default async function AccountPage({ searchParams }: { searchParams: Prom
         <h1>Hi{customer?.firstName ? `, ${customer.firstName}` : ""}</h1>
         <p className="muted">Signed in as {email}.</p>
       </div>
+      {ok && <div className="notice">{ok}</div>}
+      {error && error !== "link" && <div className="notice error">{error}</div>}
       {portal === "none" && (
         <div className="notice">We couldn't find saved payment details for you yet. They appear after your first order on this site.</div>
       )}
 
       <div className="grid-2" style={{ alignItems: "start", gap: "2.5rem" }}>
-        <section>
+        <section id="subscriptions">
           <h2>Subscriptions</h2>
           {activeSubs.length === 0 ? (
             <p>
@@ -87,16 +102,62 @@ export default async function AccountPage({ searchParams }: { searchParams: Prom
                     </li>
                   ))}
                 </ul>
-                {s.currentPeriodEnd && !s.cancelAtPeriodEnd ? <p className="small muted">Next order {formatDate(s.currentPeriodEnd)}</p> : null}
+                {s.currentPeriodEnd && !s.cancelAtPeriodEnd && !s.paused ? (
+                  <p className="small">
+                    Next order: <strong>{formatBillingDay(s.currentPeriodEnd)}</strong>
+                  </p>
+                ) : null}
+                {["active", "trialing"].includes(s.status) && !s.paused && !s.cancelAtPeriodEnd && (() => {
+                  const coldBrew = s.items.some((i) => i.variantId && coldBrewVariant.has(i.variantId));
+                  return (
+                    <>
+                      <form action={customerChangeFrequency} style={{ marginTop: "0.75rem" }}>
+                        <input type="hidden" name="id" value={s.id} />
+                        <label htmlFor={`interval-${s.id}`} className="small"><strong>How often</strong></label>
+                        <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", alignItems: "center" }}>
+                          <select id={`interval-${s.id}`} name="interval" defaultValue={s.interval}>
+                            {settings.subscriptionIntervals.filter(isInterval).map((iv) => (
+                              <option key={iv} value={iv}>{INTERVALS[iv].label}</option>
+                            ))}
+                          </select>
+                          <button className="btn btn-small" type="submit">Save</button>
+                        </div>
+                        <p className="small muted" style={{ marginTop: "0.25rem" }}>
+                          Same price per order. Your next order date stays the same; the new schedule starts from it.
+                        </p>
+                      </form>
+                      <form action={customerMoveNextOrder} style={{ marginTop: "0.75rem" }}>
+                        <input type="hidden" name="id" value={s.id} />
+                        <label htmlFor={`date-${s.id}`} className="small"><strong>Move or skip your next order</strong></label>
+                        <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", alignItems: "center" }}>
+                          <input
+                            id={`date-${s.id}`}
+                            type="date"
+                            name="date"
+                            required
+                            min={coldBrew ? nextWed : tomorrow}
+                            max={yearOut}
+                            step={coldBrew ? 7 : undefined}
+                            defaultValue={s.currentPeriodEnd ? ymdIn(s.currentPeriodEnd) : undefined}
+                          />
+                          <button className="btn btn-small" type="submit">Move</button>
+                        </div>
+                        <p className="small muted" style={{ marginTop: "0.25rem" }}>
+                          {coldBrew ? "Cold brew goes out on Wednesdays. " : ""}Pick a later date to skip one. Nothing is charged until that day.
+                        </p>
+                      </form>
+                    </>
+                  );
+                })()}
               </div>
             ))
           )}
           <form action="/api/account/portal" method="post">
             <button className="btn" type="submit">
-              Manage subscriptions and payment
+              Manage payment, pausing, and cancelling
             </button>
           </form>
-          <p className="small muted">Skip, pause, change, or cancel, and update your card, on Stripe's secure page.</p>
+          <p className="small muted">Update your card, pause, or cancel on Stripe's secure page.</p>
         </section>
 
         <section>

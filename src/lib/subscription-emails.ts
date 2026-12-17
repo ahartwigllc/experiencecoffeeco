@@ -3,6 +3,7 @@ import { db, schema } from "@/db/client";
 import { BILLING_TZ, formatBillingDay, WEDNESDAY_NOTE } from "./billing-day";
 import { button, emailLayout, sendEmail } from "./email";
 import { siteUrl } from "./env";
+import { MANAGE_BLURB, MANAGE_BUTTON_LABEL, manageUrl } from "./manage-link";
 import { escapeHtml } from "./markdown";
 import { formatCents } from "./money";
 import { INTERVALS, isInterval } from "./pricing";
@@ -62,8 +63,9 @@ export async function sendSubscriptionStartedEmails(
 <p><strong>Nothing was charged today.</strong> Your next charge and order go through on <strong>${escapeHtml(first)}</strong>, then ${escapeHtml(scheduleOf(sub))}${opts.wednesday ? " on Wednesdays" : ""} after that. We'll email you two days before each charge.</p>
 ${itemsHtml(sub)}
 <p>Total each time: <strong>${formatCents(totalOf(sub))}</strong> (before any discount code).</p>
-${button("Manage your subscription", `${siteUrl()}/account`)}
-<p style="font-size:14px;color:#76614A;">Need to skip, pause, or cancel? You can do it any time from your account, or reply to this email.</p>`,
+<p>${escapeHtml(MANAGE_BLURB)}</p>
+${button(MANAGE_BUTTON_LABEL, await manageUrl(email))}
+<p style="font-size:14px;color:#76614A;">Or just reply to this email and we'll change it for you.</p>`,
       }),
     });
   }
@@ -115,8 +117,8 @@ export async function sendRenewalReminders(now: Date = new Date()): Promise<{ se
           bodyHtml: `<p>Just a heads up: your subscription renews on <strong>${escapeHtml(day)}</strong>, and we'll charge the card on file then.</p>
 ${itemsHtml(sub)}
 <p>Total: <strong>${formatCents(totalOf(sub))}</strong> (before any discount code).</p>
-<p>Want to skip this one, pause, or change something? Do it before ${escapeHtml(day)}.</p>
-${button("Manage your subscription", `${siteUrl()}/account`)}
+<p>Want it more often or less often, a different date, or to skip this one? Change it before ${escapeHtml(day)}.</p>
+${button(MANAGE_BUTTON_LABEL, await manageUrl(email))}
 <p style="font-size:14px;color:#76614A;">Questions? Reply to this email.</p>`,
         }),
       });

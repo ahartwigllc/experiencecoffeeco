@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { db, schema } from "@/db/client";
 import { sha256Hex } from "@/lib/crypto";
 import { createCustomerSession, destroyCustomerSession } from "@/lib/customer-auth";
+import { readManageToken } from "@/lib/manage-link";
 
 /** Sign-in happens on a button press (POST), so email link scanners can't burn the token. */
 export async function verifyMagicLink(formData: FormData) {
@@ -19,6 +20,16 @@ export async function verifyMagicLink(formData: FormData) {
   if (!row) redirect("/account?error=link");
   await createCustomerSession(row.email);
   redirect("/account");
+}
+
+/** The "Review or change your subscription" button in subscriber emails. */
+export async function openManageLink(formData: FormData) {
+  const email = await readManageToken(String(formData.get("t") ?? ""));
+  if (!email) redirect("/account?error=link");
+  const customer = await db().query.customers.findFirst({ where: eq(schema.customers.email, email) });
+  if (!customer) redirect("/account?error=link");
+  await createCustomerSession(email);
+  redirect("/account#subscriptions");
 }
 
 export async function signOutCustomer() {

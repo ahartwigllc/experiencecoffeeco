@@ -1,4 +1,5 @@
 import { eq, sql } from "drizzle-orm";
+import { MANAGE_BLURB, MANAGE_BUTTON_LABEL, manageUrl } from "./manage-link";
 import { db, schema } from "@/db/client";
 import type { Order, OrderItem } from "@/db/schema";
 import { greenGramsPerUnit } from "./bean-stock";
@@ -133,11 +134,16 @@ export async function sendOrderEmails(orderId: number): Promise<void> {
   const order = await getOrderWithItems(orderId);
   if (!order) return;
   const s = await getSettings();
+  const subscriber = order.source === "subscription" || order.items.some((i) => i.subscriptionInterval);
+  const manage =
+    subscriber && order.email
+      ? `<p style="margin-top:16px;">${escapeHtml(MANAGE_BLURB)}</p>${button(MANAGE_BUTTON_LABEL, await manageUrl(order.email))}`
+      : button("View your orders", `${siteUrl()}/account`);
   const body = `<p>${order.source === "subscription" ? "Your subscription renewed and a fresh order is on the way." : "Thanks for your order. Here's what you got."}</p>
 ${itemsTable(order.items)}
 ${totalsTable(order)}
 <p style="margin-top:16px;">${escapeHtml(fulfillmentSummary(order, s))}</p>
-${button("View your orders", `${siteUrl()}/account`)}
+${manage}
 <p style="font-size:14px;color:#76614A;">Questions? Reply to this email or write to ${escapeHtml(s.supportEmail)}.</p>`;
 
   if (order.email) {
