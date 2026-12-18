@@ -81,3 +81,15 @@ export function rescheduleTime(ymd: string, coldBrew: boolean, now: Date = new D
   if (at.getTime() - now.getTime() > MAX_RESCHEDULE_DAYS * 86400_000) return { error: "Pick a date within the next year." };
   return { at };
 }
+
+/**
+ * When the next order lands if the customer skips the upcoming one: one schedule step later.
+ * Cold brew snaps to the first Wednesday 9am on or after that.
+ */
+export function skipDate(next: Date, interval: string, coldBrew: boolean): Date {
+  const d = new Date(next);
+  if (interval === "week") d.setUTCDate(d.getUTCDate() + 7);
+  else if (interval === "2week") d.setUTCDate(d.getUTCDate() + 14);
+  else d.setUTCMonth(d.getUTCMonth() + 1);
+  return coldBrew ? nextBillingDay(new Date(d.getTime() - 1)) : d;
+}

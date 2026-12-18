@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { formatBillingDay, nextBillingDay, rescheduleTime, ymdIn } from "../src/lib/billing-day";
+import { formatBillingDay, nextBillingDay, rescheduleTime, ymdIn, skipDate } from "../src/lib/billing-day";
 
 const iso = (d: Date) => d.toISOString();
 
@@ -51,4 +51,16 @@ test("reschedule: rejects past, today after 8am, bad and far dates", () => {
 
 test("ymdIn uses store time", () => {
   assert.equal(ymdIn(new Date("2026-12-08T03:00:00Z")), "2026-12-07");
+});
+
+test("skipDate: 2-week cold brew stays on Wednesday", () => {
+  assert.equal(skipDate(new Date("2026-12-23T14:00:00Z"), "2week", true).toISOString(), "2027-01-06T14:00:00.000Z");
+});
+
+test("skipDate: monthly cold brew lands on the Wednesday on/after a month later", () => {
+  assert.equal(skipDate(new Date("2026-12-23T14:00:00Z"), "month", true).toISOString(), "2027-01-27T14:00:00.000Z");
+});
+
+test("skipDate: monthly beans keep the same time", () => {
+  assert.equal(skipDate(new Date("2026-12-29T14:36:31Z"), "month", false).toISOString(), "2027-01-29T14:36:31.000Z");
 });

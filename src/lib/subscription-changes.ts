@@ -55,3 +55,14 @@ export async function changeInterval(stripeSubscriptionId: string, interval: Int
   });
   await upsertSubscription(stripeSubscriptionId);
 }
+
+/** Pauses billing until the customer resumes. Stripe voids any invoice that comes due meanwhile. */
+export async function pauseSubscription(stripeSubscriptionId: string): Promise<void> {
+  await stripe().subscriptions.update(stripeSubscriptionId, { pause_collection: { behavior: "void" } });
+  await upsertSubscription(stripeSubscriptionId);
+}
+
+export async function resumeSubscription(stripeSubscriptionId: string): Promise<void> {
+  await stripe().subscriptions.update(stripeSubscriptionId, { pause_collection: "" });
+  await upsertSubscription(stripeSubscriptionId);
+}

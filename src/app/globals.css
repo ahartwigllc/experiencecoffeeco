@@ -2113,3 +2113,74 @@ html {
 .more-info[open] summary { margin-bottom: 0.5rem; }
 .grading-table { width: 100%; border-collapse: collapse; margin: 1rem 0 1.5rem; }
 .grading-table th, .grading-table td { text-align: left; padding: 0.55rem 0.5rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+
+/* ----------------------------------------------------- account: subscriptions */
+.sub-card {
+  margin-bottom: 1.25rem;
+}
+.sub-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+}
+.sub-facts {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0 0 1rem;
+}
+.sub-facts div {
+  display: grid;
+  grid-template-columns: 9.5rem 1fr;
+  gap: 0.75rem;
+}
+.sub-facts dt {
+  color: var(--muted);
+  font-size: var(--step--1);
+}
+.sub-facts dd {
+  margin: 0;
+}
+@media (max-width: 480px) {
+  .sub-facts div {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+}
+.sub-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  align-items: center;
+  margin: 0.75rem 0 0.25rem;
+}
+.sub-actions form {
+  margin: 0;
+}
+.sub-actions-quiet {
+  gap: 1.25rem;
+  margin-top: 1rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--line);
+}
+.pill {
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  padding: 0.2rem 0.6rem;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+.pill-ok {
+  background: #e3ecdf;
+  color: var(--ok);
+}
+.pill-muted {
+  background: var(--mist);
+  color: var(--muted);
+}
+.pill-warn {
+  background: #f6e4c8;
+  color: var(--warn);
+}
